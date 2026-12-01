@@ -365,6 +365,32 @@ function openPicker() {
     // 1件だけのときは、アルバムに表示する名前を変えられる
     $p('pNameField').hidden = n !== 1;
     if (n === 1) pName.value = [...selected.values()][0];
+    renderAllBtn();
+  }
+
+  // 一覧の中で選べるフォルダ (登録済みは除く)
+  const listChecks = () => [...pList.querySelectorAll('.p-check:not(:disabled)')];
+
+  // 「すべて選ぶ」ボタン: 一覧のフォルダがすべて選ばれていたら「すべて外す」になる
+  function renderAllBtn() {
+    const b = dlg.querySelector('#pAll');
+    if (!b) return;
+    const checks = listChecks();
+    const all = checks.length > 0 && checks.every((c) => selected.has(c.dataset.path));
+    b.disabled = !checks.length;
+    b.textContent = all ? 'すべて外す' : 'すべて選ぶ';
+  }
+
+  function toggleAll() {
+    const checks = listChecks();
+    if (!checks.length) return;
+    const on = !checks.every((c) => selected.has(c.dataset.path));
+    for (const c of checks) {
+      if (on) selected.set(c.dataset.path, selected.get(c.dataset.path) || baseName(c.dataset.path));
+      else selected.delete(c.dataset.path);
+      c.checked = on;
+    }
+    renderSelected();
   }
 
   function toggle(target, on) {
@@ -388,11 +414,14 @@ function openPicker() {
           <div class="p-group">ドライブ</div>${r.drives.map((d) => row('drive', d.label, d.path, { checkable: false })).join('')}`;
       } else {
         pHere.hidden = false;
-        pHere.innerHTML = `<label class="p-here-label"><input type="checkbox" class="p-check" data-path="${esc(r.path)}"${r.registered ? ' disabled' : ''}${selected.has(r.path) ? ' checked' : ''}>このフォルダを選ぶ</label>${r.registered ? badge : ''}`;
+        pHere.innerHTML = `<div class="p-here-main"><label class="p-here-label"><input type="checkbox" class="p-check" data-path="${esc(r.path)}"${r.registered ? ' disabled' : ''}${selected.has(r.path) ? ' checked' : ''}>このフォルダを選ぶ</label>${r.registered ? badge : ''}</div>
+          <button class="btn p-all" type="button" id="pAll" title="この中のフォルダをすべて選ぶ（Ctrl+A）">すべて選ぶ</button>`;
+        $p('pAll').onclick = toggleAll;
         pList.innerHTML = r.dirs.length
           ? r.dirs.map((d) => row('folder', d.name, d.path, { registered: d.registered })).join('')
           : '<div class="p-empty">この中にフォルダはありません。</div>';
       }
+      renderAllBtn();
       pList.scrollTop = 0;
     } catch (e) {
       toast(e.message, { error: true });
@@ -408,6 +437,19 @@ function openPicker() {
     if (e.key === 'Enter') { e.preventDefault(); goTyped(); }
   });
   $p('pGo').onclick = goTyped;
+  // Ctrl+A (Mac は ⌘+A) で、開いているフォルダの中のフォルダをすべて選ぶ / すべて外す
+  // 文字を入力する欄にいるときは、ふつうの「文字の全選択」のままにする
+  // (フォルダを開くと押したボタンが消えてフォーカスが body に移るので、document で受ける)
+  const onKey = (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || (e.key || '').toLowerCase() !== 'a') return;
+    const t = e.target;
+    if (t.matches && t.matches('textarea, input:not([type="checkbox"])')) return;
+    if (pHere.hidden) return;
+    e.preventDefault();
+    toggleAll();
+  };
+  document.addEventListener('keydown', onKey);
+  dlg.addEventListener('close', () => document.removeEventListener('keydown', onKey));
 
   dlg.addEventListener('change', (e) => {
     if (e.target.classList.contains('p-check')) toggle(e.target.dataset.path, e.target.checked);
