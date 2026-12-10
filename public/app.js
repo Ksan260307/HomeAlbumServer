@@ -12,7 +12,8 @@ const els = {
 const CHUNK = 240;
 const state = {
   album: null, path: '', data: null, items: [],
-  filter: 'all', sort: loadPref('sort', 'date-desc'),
+  filter: 'all', sort: loadPref('sort', 'date-desc'), query: '',
+  albumSort: loadPref('albumSort', 'default'), dirSort: loadPref('dirSort', 'name-desc'),
   selecting: false, selected: new Set(), lastIndex: -1,
   rendered: 0, viewerIndex: -1, token: 0,
 };
@@ -51,6 +52,55 @@ function formatSize(bytes) {
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
+const collator = new Intl.Collator('ja', { numeric: true });
+const normalizeText = (t) => String(t || '').normalize('NFKC').toLowerCase();
+// 検索: 空白で区切った言葉がすべて含まれていれば一致
+function matchesQuery(name) {
+  const q = normalizeText(state.query).trim();
+  if (!q) return true;
+  const text = normalizeText(name);
+  return q.split(/\s+/).every((w) => text.includes(w));
+}
+function sortByName(list, order, key = (x) => x.name) {
+  if (order !== 'name-asc' && order !== 'name-desc') return list;
+  const dir = order === 'name-asc' ? 1 : -1;
+  return [...list].sort((a, b) => dir * collator.compare(key(a), key(b)));
+}
+
+// ---- 戻ったときのスクロール位置 ----
+// 画面 (URL の # 以降) ごとに、スクロール位置と検索の言葉を覚えておく。
+// ブラウザの「戻る」や、上の階層 (戻るボタン・パンくず・ホーム) へ移ったときに元の位置へ戻す。
+// 新しくフォルダを開いたときは、いちばん上から表示する
+const viewMemory = (() => {
+  try { return JSON.parse(sessionStorage.getItem('homealbum.views')) || {}; } catch { return {}; }
+})();
+let saveMemoryTimer = 0;
+function saveViewMemory() {
+  clearTimeout(saveMemoryTimer);
+  saveMemoryTimer = setTimeout(() => {
+    try { sessionStorage.setItem('homealbum.views', JSON.stringify(viewMemory)); } catch { /* 覚えられなくても動作に影響なし */ }
+  }, 200);
+}
+const currentKey = () => location.hash || '#/';
+const nav = { last: null, shown: null };
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+window.addEventListener('scroll', () => {
+  // 画面を描き終わる前のスクロール (いちばん上へ戻すときなど) は覚えない
+  if (nav.shown !== currentKey() || !els.viewer.hidden) return;
+  (viewMemory[nav.shown] = viewMemory[nav.shown] || {}).y = window.scrollY;
+  saveViewMemory();
+}, { passive: true });
+
+// 描き終わったら、覚えていた位置までスクロールする (写真の一覧は足りない分を先に並べる)
+function finishRender(restore) {
+  if (restore && restore.y) {
+    const grid = $('grid');
+    while (grid && state.rendered < state.items.length && document.documentElement.scrollHeight < restore.y + window.innerHeight) renderMore();
+    window.scrollTo(0, restore.y);
+  }
+  nav.shown = currentKey();
+}
+
 // ---- 画面の切り替え ----
 
 function parseHash() {
@@ -64,9 +114,33 @@ function route() {
   exitSelection();
   captureQueue.length = 0;
   const r = parseHash();
+  const key = currentKey();
+  const prev = nav.last;
+  nav.last = key;
+  nav.shown = null;
+  // 前に開いたことのある履歴 (ブラウザの戻る・進む、再読み込み) か、上の階層へ戻ったときは位置を戻す
+  const revisit = !!(history.state && history.state.seen);
+  const up = prev && prev !== key && (key === '#/' || key === '#' || prev.startsWith(key + '/'));
+  const restore = (revisit || up) ? viewMemory[key] || null : null;
+  if (!restore) delete viewMemory[key];
+  state.query = (restore && restore.q) || '';
+  if (!revisit) history.replaceState({ ...(history.state || {}), seen: true }, '');
   window.scrollTo(0, 0);
-  if (r) renderAlbum(r.albumId, r.path);
-  else renderHome();
+  if (r) renderAlbum(r.albumId, r.path, { restore });
+  else renderHome({ restore });
+}
+
+// 検索欄: 入力に合わせて絞り込み、言葉は画面ごとに覚えておく
+function setupSearch(onChange) {
+  const input = $('listSearch');
+  if (!input) return;
+  input.value = state.query;
+  input.oninput = () => {
+    state.query = input.value;
+    (viewMemory[currentKey()] = viewMemory[currentKey()] || {}).q = state.query;
+    saveViewMemory();
+    onChange();
+  };
 }
 
 function setHeader({ title, back, actions = '' }) {
@@ -92,7 +166,7 @@ function showError(message) {
 
 // ---- トップ (アルバム一覧) ----
 
-async function renderHome() {
+async function renderHome({ restore = null } = {}) {
   const token = ++state.token;
   state.album = null;
   setHeader({
@@ -124,18 +198,39 @@ async function renderHome() {
     <div class="home-actions">
       <button class="btn primary" id="allSlideBtn" type="button">${icon('gallery')}<span>すべての写真でスライドショー</span></button>
     </div>
-    <div class="cards">${albums.map((a) => `
-    <a class="card" href="${albumHash(a.id)}">
-      <div class="cover">${icon('folder')}<img alt="" loading="lazy" src="/api/cover?${qs({ album: a.id, path: '' })}" onerror="this.remove()"></div>
-      <div class="name">${esc(a.name)}</div>
-    </a>`).join('')}</div>`;
+    ${albums.length > 1 ? `
+      <div class="toolbar list-tools">
+        <input class="input list-search" id="listSearch" type="search" placeholder="アルバムを探す" aria-label="アルバムを探す" autocomplete="off">
+        <select class="select" id="albumSortSel" aria-label="アルバムの並び順">
+          <option value="default">標準の並び順</option>
+          <option value="name-desc">名前の降順</option>
+          <option value="name-asc">名前の昇順</option>
+        </select>
+      </div>` : ''}
+    <div class="cards" id="albumCards"></div>`;
   // すべてのアルバムの写真を、中のフォルダも含めてギャラリーモードで流す
   $('allSlideBtn').onclick = () => openGallery({ album: 'all', path: '' });
+  const drawCards = () => {
+    const shown = sortByName(albums, state.albumSort).filter((a) => matchesQuery(a.name));
+    $('albumCards').innerHTML = shown.length ? shown.map((a) => `
+      <a class="card" href="${albumHash(a.id)}">
+        <div class="cover">${icon('folder')}<img alt="" loading="lazy" src="/api/cover?${qs({ album: a.id, path: '' })}" onerror="this.remove()"></div>
+        <div class="name">${esc(a.name)}</div>
+      </a>`).join('') : '<p class="no-match">見つかりませんでした。</p>';
+  };
+  const sortSel = $('albumSortSel');
+  if (sortSel) {
+    sortSel.value = state.albumSort;
+    sortSel.onchange = () => { state.albumSort = sortSel.value; savePref('albumSort', state.albumSort); drawCards(); };
+  }
+  setupSearch(drawCards);
+  drawCards();
+  finishRender(restore);
 }
 
 // ---- フォルダの中身 ----
 
-async function renderAlbum(albumId, path, { keepScroll = false } = {}) {
+async function renderAlbum(albumId, path, { keepScroll = false, restore = null } = {}) {
   const token = ++state.token;
   const scrollY = window.scrollY;
   if (!keepScroll) showLoading();
@@ -188,14 +283,22 @@ async function renderAlbum(albumId, path, { keepScroll = false } = {}) {
 
   els.main.innerHTML = `
     <nav class="crumbs">${crumbs.join('')}</nav>
+    ${data.dirs.length + data.files.length > 1 ? `
+      <div class="toolbar list-tools">
+        <input class="input list-search" id="listSearch" type="search" placeholder="名前で探す" aria-label="名前で探す" autocomplete="off">
+        ${data.dirs.length > 1 ? `<select class="select" id="dirSortSel" aria-label="フォルダの並び順">
+          <option value="name-desc">フォルダ: 名前の降順</option>
+          <option value="name-asc">フォルダ: 名前の昇順</option>
+        </select>` : ''}
+      </div>
+      <p class="no-match" id="noMatch" hidden>見つかりませんでした。</p>` : ''}
     ${data.dirs.length ? `
-      <div class="section-title">フォルダ</div>
-      <div class="cards small">${data.dirs.map((d) => `
-        <a class="card" href="${albumHash(albumId, joinPath(path, d.name))}">
-          <div class="cover">${icon('folder')}<img alt="" loading="lazy" src="/api/cover?${qs({ album: albumId, path: joinPath(path, d.name) })}" onerror="this.remove()"></div>
-          <div class="name">${esc(d.name)}</div>
-        </a>`).join('')}</div>` : ''}
+      <div id="dirSection">
+        <div class="section-title">フォルダ</div>
+        <div class="cards small" id="dirCards"></div>
+      </div>` : ''}
     ${data.files.length ? `
+      <div id="fileSection">
       ${data.dirs.length ? '<div class="section-title">写真・動画</div>' : ''}
       <div class="toolbar">
         ${hasImages && hasVideos ? `<div class="seg" id="filterSeg">
@@ -209,11 +312,43 @@ async function renderAlbum(albumId, path, { keepScroll = false } = {}) {
         <span class="count" id="countLabel"></span>
       </div>
       <div class="grid" id="grid"></div>
-      <div class="more-sentinel" id="sentinel"></div>` : ''}
+      <div class="more-sentinel" id="sentinel"></div>
+      </div>` : ''}
     ${!data.files.length && !data.dirs.length ? `
       <div class="empty">${icon('image')}<p>このフォルダには写真や動画がありません。</p>
         ${canUpload ? `<button class="btn primary" onclick="document.getElementById('uploadInput').click()">${icon('upload')}写真・動画をアップロード</button>` : ''}
       </div>` : ''}`;
+
+  // フォルダの一覧 (名前順・検索で絞り込み)
+  const drawDirs = () => {
+    if (!data.dirs.length) return 0;
+    const shown = sortByName(data.dirs, state.dirSort).filter((d) => matchesQuery(d.name));
+    $('dirSection').hidden = !shown.length;
+    $('dirCards').innerHTML = shown.map((d) => `
+      <a class="card" href="${albumHash(albumId, joinPath(path, d.name))}">
+        <div class="cover">${icon('folder')}<img alt="" loading="lazy" src="/api/cover?${qs({ album: albumId, path: joinPath(path, d.name) })}" onerror="this.remove()"></div>
+        <div class="name">${esc(d.name)}</div>
+      </a>`).join('');
+    return shown.length;
+  };
+  const drawAll = () => {
+    const dirCount = drawDirs();
+    let fileCount = 0;
+    if (data.files.length) {
+      renderGrid();
+      fileCount = state.items.length;
+      $('fileSection').hidden = !fileCount && !!state.query.trim();
+    }
+    const noMatch = $('noMatch');
+    if (noMatch) noMatch.hidden = !!(dirCount || fileCount);
+  };
+  const dirSortSel = $('dirSortSel');
+  if (dirSortSel) {
+    dirSortSel.value = state.dirSort;
+    dirSortSel.onchange = () => { state.dirSort = dirSortSel.value; savePref('dirSort', state.dirSort); drawDirs(); };
+  }
+  setupSearch(() => { exitSelection(); drawAll(); });
+  drawDirs();
 
   if (data.files.length) {
     const seg = $('filterSeg');
@@ -229,10 +364,13 @@ async function renderAlbum(albumId, path, { keepScroll = false } = {}) {
     const sortSel = $('sortSel');
     sortSel.value = state.sort;
     sortSel.onchange = () => { state.sort = sortSel.value; savePref('sort', state.sort); renderGrid(); };
-    renderGrid();
+    drawAll();
     setupGridEvents();
+  } else {
+    drawAll();
   }
   if (keepScroll) window.scrollTo(0, scrollY);
+  else finishRender(restore);
   if (state.pendingOpen) {
     // ギャラリーや QRコードから指定された写真を開く
     const name = state.pendingOpen;
@@ -246,8 +384,7 @@ async function renderAlbum(albumId, path, { keepScroll = false } = {}) {
 }
 
 function computeItems() {
-  const collator = new Intl.Collator('ja', { numeric: true });
-  let items = state.data.files.filter((f) => state.filter === 'all' || f.type === state.filter);
+  let items = state.data.files.filter((f) => (state.filter === 'all' || f.type === state.filter) && matchesQuery(f.name));
   if (state.sort === 'name') items.sort((a, b) => collator.compare(a.name, b.name));
   else if (state.sort === 'date-asc') items.sort((a, b) => a.mtime - b.mtime);
   else items.sort((a, b) => b.mtime - a.mtime);
@@ -261,7 +398,9 @@ function renderGrid() {
   if (seg) seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.f === state.filter));
   const images = state.data.files.filter((f) => f.type === 'image').length;
   const videos = state.data.files.length - images;
-  $('countLabel').textContent = [images && `写真 ${images}枚`, videos && `動画 ${videos}本`].filter(Boolean).join('・');
+  $('countLabel').textContent = state.query.trim()
+    ? `${state.items.length}件が見つかりました`
+    : [images && `写真 ${images}枚`, videos && `動画 ${videos}本`].filter(Boolean).join('・');
   $('grid').innerHTML = '';
   renderMore();
 }

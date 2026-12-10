@@ -115,6 +115,8 @@ main { padding: 16px; max-width: 1600px; margin: 0 auto; padding-bottom: 120px; 
 
 /* ---- アルバム・フォルダ ---- */
 .home-actions { margin: 4px 0 16px; }
+.list-tools .list-search { flex: 1 1 220px; min-width: 0; max-width: 420px; }
+.no-match { color: var(--muted); padding: 24px 4px; margin: 0; }
 .section-title {font-size: 14px; color: var(--muted); font-weight: 600; margin: 18px 0 8px; }
 .cards {
   display: grid; grid-gap: 14px; gap: 14px;
@@ -311,6 +313,16 @@ dialog .actions { display: flex; justify-content: flex-end; grid-gap: 8px; gap: 
 .album-row .path { color: var(--muted); font-size: 13px; word-break: break-all; }
 .album-row .warn { color: var(--danger); font-size: 13px; font-weight: 600; }
 .row-actions { display: flex; grid-gap: 6px; gap: 6px; }
+.album-row.chosen { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.album-row .row-check, .bulk-all input { width: 20px; height: 20px; flex: none; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.album-tools { display: flex; flex-wrap: wrap; align-items: center; grid-gap: 10px; gap: 10px; margin-bottom: 10px; }
+.album-tools .album-search { flex: 1 1 220px; min-width: 0; }
+.album-order { display: flex; align-items: center; grid-gap: 6px; gap: 6px; font-size: 14px; color: var(--muted); }
+.bulk-bar { display: flex; flex-wrap: wrap; align-items: center; grid-gap: 8px; gap: 8px; min-height: 40px; padding: 0 14px; margin-bottom: 8px; }
+.bulk-all { display: flex; align-items: center; grid-gap: 12px; gap: 12px; font-size: 14px; font-weight: 600; cursor: pointer; margin-right: auto; }
+.bulk-actions { display: flex; flex-wrap: wrap; grid-gap: 6px; gap: 6px; }
+.bulk-actions[hidden] { display: none; }
+.bulk-actions .btn { min-height: 36px; }
 .row-actions .btn { min-height: 36px; }
 .row-actions .btn.icon { width: 36px; }
 

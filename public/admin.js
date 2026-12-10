@@ -102,6 +102,18 @@ async function renderDashboard() {
         <button class="btn primary" id="addBtn">${icon('plus')}フォルダを追加</button>
       </div>
       <p class="hint">ここに登録したフォルダの写真と動画が、アルバムとして表示されます。登録を外しても、フォルダやファイルは消えません。</p>
+      <div class="album-tools" id="albumTools" hidden>
+        <input class="input album-search" id="albumSearch" type="search" placeholder="名前や場所で探す" aria-label="フォルダを探す" autocomplete="off">
+        <label class="album-order"><span>並び順</span><select class="select" id="albumOrder"></select></label>
+      </div>
+      <div class="bulk-bar" id="bulkBar" hidden>
+        <label class="bulk-all"><input type="checkbox" id="bulkAll"><span id="bulkCount">すべて選ぶ</span></label>
+        <span class="bulk-actions" id="bulkActions" hidden>
+          <button class="btn" type="button" id="bulkSet">まとめて設定</button>
+          <button class="btn danger" type="button" id="bulkRemove">登録を外す</button>
+          <button class="btn" type="button" id="bulkClear">選択をやめる</button>
+        </span>
+      </div>
       <ul class="album-list" id="albumList"></ul>
     </section>
 
@@ -114,6 +126,7 @@ async function renderDashboard() {
       </form>
     </section>`;
 
+  setupAlbumTools(cfg.albumOrder);
   renderAlbums(cfg.albums);
   document.getElementById('addBtn').onclick = openPicker;
   const qrPrintBtn = document.getElementById('qrPrintBtn');
@@ -140,14 +153,150 @@ async function renderDashboard() {
   };
 }
 
+// ---- 登録したフォルダの一覧 ----
+// チェックを入れたフォルダは、まとめて設定を変えたり登録を外したりできる
+const albumUi = { albums: [], chosen: new Set(), order: 'name-desc', query: '' };
+const ORDER_LABELS = { 'name-desc': '名前の降順（自動）', 'name-asc': '名前の昇順（自動）', manual: '手動で並べる' };
+const normalizeText = (t) => String(t || '').normalize('NFKC').toLowerCase();
+
+function setupAlbumTools(order) {
+  albumUi.order = order || 'name-desc';
+  const orderSel = document.getElementById('albumOrder');
+  orderSel.innerHTML = Object.entries(ORDER_LABELS).map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+  orderSel.value = albumUi.order;
+  orderSel.onchange = async () => {
+    try {
+      const r = await api('/api/admin/album-order', { method: 'PUT', json: { order: orderSel.value } });
+      albumUi.order = r.albumOrder;
+      renderAlbums(r.albums);
+      toast(r.albumOrder === 'manual' ? '上下のボタンで並べ替えられます' : `${ORDER_LABELS[r.albumOrder].replace('（自動）', '')}に並べました。追加したフォルダも自動で並びます`);
+    } catch (err) {
+      orderSel.value = albumUi.order;
+      toast(err.message, { error: true });
+    }
+  };
+  const search = document.getElementById('albumSearch');
+  search.value = albumUi.query;
+  search.oninput = () => { albumUi.query = search.value; renderAlbums(albumUi.albums); };
+
+  document.getElementById('bulkAll').onchange = (e) => {
+    const visible = visibleAlbums();
+    for (const a of visible) {
+      if (e.target.checked) albumUi.chosen.add(a.id);
+      else albumUi.chosen.delete(a.id);
+    }
+    renderAlbums(albumUi.albums);
+  };
+  document.getElementById('bulkClear').onclick = () => { albumUi.chosen.clear(); renderAlbums(albumUi.albums); };
+  document.getElementById('bulkSet').onclick = openBulkSettings;
+  document.getElementById('bulkRemove').onclick = async () => {
+    const ids = [...albumUi.chosen];
+    const names = albumUi.albums.filter((a) => albumUi.chosen.has(a.id)).map((a) => a.name);
+    const ok = await showDialog({
+      title: `${ids.length}件のフォルダの登録を外しますか？`,
+      message: `${names.slice(0, 5).join('、')}${names.length > 5 ? ` ほか${names.length - 5}件` : ''}。アルバムに表示されなくなります。フォルダや中の写真・動画は消えません。`,
+      okText: '登録を外す',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      const r = await api('/api/admin/albums/bulk', { method: 'POST', json: { ids, action: 'remove' } });
+      albumUi.chosen.clear();
+      renderAlbums(r.albums);
+      toast(`${r.count}件のフォルダの登録を外しました`);
+    } catch (err) {
+      toast(err.message, { error: true });
+    }
+  };
+}
+
+function visibleAlbums() {
+  const q = normalizeText(albumUi.query).trim();
+  if (!q) return albumUi.albums;
+  const words = q.split(/\s+/);
+  return albumUi.albums.filter((a) => {
+    const text = normalizeText(`${a.name} ${a.path}`);
+    return words.every((w) => text.includes(w));
+  });
+}
+
+// まとめて設定: それぞれ「そのまま / 許可する / 許可しない」から選ぶ
+function openBulkSettings() {
+  const n = albumUi.chosen.size;
+  const dlg = document.createElement('dialog');
+  const seg = (key) => `
+    <div class="seg" data-key="${key}" style="width:100%">
+      <button type="button" data-v="" class="on" style="flex:1">そのまま</button>
+      <button type="button" data-v="on" style="flex:1">許可する</button>
+      <button type="button" data-v="off" style="flex:1">許可しない</button>
+    </div>`;
+  dlg.innerHTML = `
+    <form method="dialog" style="display:grid;grid-gap:14px;gap:14px">
+      <div><h2>${n}件のフォルダをまとめて設定</h2><p style="margin:0">変えたい項目だけ選んでください。</p></div>
+      <div class="field"><label>スマホなどからのアップロード</label>${seg('allowUpload')}</div>
+      <div class="field"><label>スマホなどからの削除・名前変更</label>${seg('allowEdit')}</div>
+      <div class="actions">
+        <button class="btn" value="cancel">キャンセル</button>
+        <button class="btn primary" value="ok">設定する</button>
+      </div>
+    </form>`;
+  document.body.append(dlg);
+  const values = { allowUpload: '', allowEdit: '' };
+  dlg.querySelectorAll('.seg').forEach((g) => {
+    g.onclick = (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      values[g.dataset.key] = b.dataset.v;
+      g.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    };
+  });
+  dlg.addEventListener('close', async () => {
+    const ok = dlg.returnValue === 'ok';
+    dlg.remove();
+    if (!ok) return;
+    const json = { ids: [...albumUi.chosen], action: 'set' };
+    for (const [k, v] of Object.entries(values)) if (v) json[k] = v === 'on';
+    if (!('allowUpload' in json) && !('allowEdit' in json)) return;
+    try {
+      const r = await api('/api/admin/albums/bulk', { method: 'POST', json });
+      renderAlbums(r.albums);
+      toast(`${r.count}件のフォルダの設定を変えました`);
+    } catch (err) {
+      toast(err.message, { error: true });
+    }
+  });
+  dlg.showModal();
+}
+
 function renderAlbums(albums) {
+  albumUi.albums = albums;
+  // なくなったフォルダは選択から外す
+  for (const id of albumUi.chosen) if (!albums.some((a) => a.id === id)) albumUi.chosen.delete(id);
   const list = document.getElementById('albumList');
+  const tools = document.getElementById('albumTools');
+  const bulk = document.getElementById('bulkBar');
+  tools.hidden = albums.length < 2;
+  bulk.hidden = !albums.length;
   if (!albums.length) {
     list.innerHTML = '<li class="empty" style="padding:24px">まだフォルダが登録されていません。「フォルダを追加」から登録してください。</li>';
     return;
   }
-  list.innerHTML = albums.map((a, i) => `
-    <li class="album-row" data-id="${esc(a.id)}">
+  const visible = visibleAlbums();
+  const manual = albumUi.order === 'manual';
+  const chosenVisible = visible.filter((a) => albumUi.chosen.has(a.id)).length;
+  const all = document.getElementById('bulkAll');
+  all.checked = visible.length > 0 && chosenVisible === visible.length;
+  all.indeterminate = chosenVisible > 0 && chosenVisible < visible.length;
+  all.disabled = !visible.length;
+  const n = albumUi.chosen.size;
+  document.getElementById('bulkCount').textContent = n ? `${n}件を選択中` : (albumUi.query.trim() ? '見つかったものをすべて選ぶ' : 'すべて選ぶ');
+  document.getElementById('bulkActions').hidden = !n;
+
+  list.innerHTML = visible.length ? visible.map((a) => {
+    const i = albums.indexOf(a);
+    return `
+    <li class="album-row${albumUi.chosen.has(a.id) ? ' chosen' : ''}" data-id="${esc(a.id)}">
+      <input type="checkbox" class="row-check" data-act="choose" aria-label="${esc(a.name)} を選ぶ"${albumUi.chosen.has(a.id) ? ' checked' : ''}>
       <div class="info">
         <div class="name">${esc(a.name)}</div>
         <div class="path">${esc(a.path)}</div>
@@ -162,12 +311,13 @@ function renderAlbums(albums) {
         </label>
       </div>
       <div class="row-actions">
-        <button class="btn icon" data-act="up" title="上へ" aria-label="上へ" ${i === 0 ? 'disabled' : ''}>${icon('up')}</button>
-        <button class="btn icon" data-act="down" title="下へ" aria-label="下へ" ${i === albums.length - 1 ? 'disabled' : ''}>${icon('down')}</button>
+        ${manual ? `<button class="btn icon" data-act="up" title="上へ" aria-label="上へ" ${i === 0 ? 'disabled' : ''}>${icon('up')}</button>
+        <button class="btn icon" data-act="down" title="下へ" aria-label="下へ" ${i === albums.length - 1 ? 'disabled' : ''}>${icon('down')}</button>` : ''}
         <button class="btn icon" data-act="rename" title="表示名を変更" aria-label="表示名を変更">${icon('pencil')}</button>
         <button class="btn danger" data-act="remove">登録を外す</button>
       </div>
-    </li>`).join('');
+    </li>`;
+  }).join('') : '<li class="empty" style="padding:24px">見つかりませんでした。</li>';
 
   list.onclick = async (e) => {
     const btn = e.target.closest('button[data-act]');
@@ -196,8 +346,14 @@ function renderAlbums(albums) {
   };
   list.onchange = async (e) => {
     const key = e.target.dataset.act;
-    if (key !== 'allowUpload' && key !== 'allowEdit') return;
     const id = e.target.closest('.album-row').dataset.id;
+    if (key === 'choose') {
+      if (e.target.checked) albumUi.chosen.add(id);
+      else albumUi.chosen.delete(id);
+      renderAlbums(albumUi.albums);
+      return;
+    }
+    if (key !== 'allowUpload' && key !== 'allowEdit') return;
     const label = key === 'allowUpload' ? 'アップロード' : '削除・名前変更';
     try {
       renderAlbums((await api(`/api/admin/albums/${id}`, { method: 'PUT', json: { [key]: e.target.checked } })).albums);
