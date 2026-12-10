@@ -118,6 +118,8 @@
     showMessage('読み込み中…');
     getJSON('/api/albums', function (albums) {
       if (!albums.length) return showMessage('まだアルバムがありません。サーバーのPCの管理画面でフォルダを登録してください。');
+      // 通常版と同じく、アルバムは名前の降順
+      albums = albums.slice().sort(function (a, b) { return compareName(b.name, a.name); });
       var html = '<div class="home-actions"><button class="btn primary" id="allSlide" type="button">▶ すべての写真でスライドショー</button></div>'
         + '<div class="cards">';
       for (var i = 0; i < albums.length; i++) {
@@ -137,6 +139,10 @@
   }
 
   // ---- フォルダの中身 ----
+  function compareName(a, b) {
+    try { return a.localeCompare(b, 'ja', { numeric: true }); } catch (e) { return a < b ? -1 : a > b ? 1 : 0; }
+  }
+
   function showFolder(album, path) {
     showMessage('読み込み中…');
     setBar('ホームアルバム', '#/', false);
@@ -144,7 +150,9 @@
       state.album = album;
       state.albumName = data.album ? data.album.name : '';
       state.path = path;
-      state.files = data.files || [];
+      // 並び順は降順: 写真・動画は新しい順、フォルダは名前の降順 (通常版と同じ)
+      state.files = (data.files || []).slice().sort(function (a, b) { return b.mtime - a.mtime; });
+      if (data.dirs) data.dirs = data.dirs.slice().sort(function (a, b) { return compareName(b.name, a.name); });
       var parent = path.indexOf('/') >= 0 ? path.slice(0, path.lastIndexOf('/')) : '';
       var title = path ? path.slice(path.lastIndexOf('/') + 1) : state.albumName;
       setBar(title, path ? folderHash(album, parent) : '#/', hasImages() || (data.dirs || []).length > 0);

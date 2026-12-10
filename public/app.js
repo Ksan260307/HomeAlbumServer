@@ -13,7 +13,7 @@ const CHUNK = 240;
 const state = {
   album: null, path: '', data: null, items: [],
   filter: 'all', sort: loadPref('sort', 'date-desc'), query: '',
-  albumSort: loadPref('albumSort', 'default'), dirSort: loadPref('dirSort', 'name-desc'),
+  albumSort: loadPref('albumSort', 'name-desc'), dirSort: loadPref('dirSort', 'name-desc'),
   selecting: false, selected: new Set(), lastIndex: -1,
   rendered: 0, viewerIndex: -1, token: 0,
 };
@@ -38,6 +38,13 @@ const fileVersion = (name) => {
 const fileUrl = (name, dl) => `/api/file?${qs({ album: state.album.id, path: joinPath(state.path, name) })}${dl ? '&dl=1' : fileVersion(name)}`;
 const thumbUrl = (f) => `/api/thumb?${qs({ album: state.album.id, path: joinPath(state.path, f.name), v: version(f) })}`;
 const previewUrl = (f) => `/api/preview?${qs({ album: state.album.id, path: joinPath(state.path, f.name), v: version(f) })}`;
+// 大きく表示するときは、画面に合った大きさに縮めた写真を使う (元の写真は数MB〜十数MBあり、読み込みに時間がかかるため)
+// GIF は動きが止まらないように元のまま。指で拡大したときや「元の画質で表示」で元の写真に切り替える
+const VIEWER_PX = Math.round(Math.max(screen.width, screen.height) * Math.min(window.devicePixelRatio || 1, 2));
+const isGif = (name) => /.gif$/i.test(name);
+const viewUrl = (f) => (isGif(f.name) && f.viewable ? fileUrl(f.name) : `${previewUrl(f)}&w=${VIEWER_PX}`);
+// 元の画質: ブラウザで開ける形式は元のファイル、HEIC などはいちばん大きい縮小版
+const originalUrl = (f) => (f.viewable ? fileUrl(f.name) : previewUrl(f));
 const extOf = (name) => (name.match(/\.([^.]+)$/) || [, ''])[1].toUpperCase();
 
 function formatDate(ms, withTime = true) {
@@ -202,9 +209,9 @@ async function renderHome({ restore = null } = {}) {
       <div class="toolbar list-tools">
         <input class="input list-search" id="listSearch" type="search" placeholder="アルバムを探す" aria-label="アルバムを探す" autocomplete="off">
         <select class="select" id="albumSortSel" aria-label="アルバムの並び順">
-          <option value="default">標準の並び順</option>
           <option value="name-desc">名前の降順</option>
           <option value="name-asc">名前の昇順</option>
+          <option value="default">管理画面の並び順</option>
         </select>
       </div>` : ''}
     <div class="cards" id="albumCards"></div>`;
@@ -307,7 +314,8 @@ async function renderAlbum(albumId, path, { keepScroll = false, restore = null }
         <select class="select" id="sortSel" aria-label="並び順">
           <option value="date-desc">新しい順</option>
           <option value="date-asc">古い順</option>
-          <option value="name">名前順</option>
+          <option value="name-desc">名前の降順</option>
+          <option value="name">名前の昇順</option>
         </select>
         <span class="count" id="countLabel"></span>
       </div>
@@ -386,6 +394,7 @@ async function renderAlbum(albumId, path, { keepScroll = false, restore = null }
 function computeItems() {
   let items = state.data.files.filter((f) => (state.filter === 'all' || f.type === state.filter) && matchesQuery(f.name));
   if (state.sort === 'name') items.sort((a, b) => collator.compare(a.name, b.name));
+  else if (state.sort === 'name-desc') items.sort((a, b) => collator.compare(b.name, a.name));
   else if (state.sort === 'date-asc') items.sort((a, b) => a.mtime - b.mtime);
   else items.sort((a, b) => b.mtime - a.mtime);
   return items;
@@ -415,7 +424,7 @@ function renderMore() {
   if (!grid || state.rendered >= state.items.length) return;
   const frag = document.createDocumentFragment();
   const end = Math.min(state.items.length, state.rendered + CHUNK);
-  const byDate = state.sort !== 'name';
+  const byDate = state.sort !== 'name' && state.sort !== 'name-desc';
   for (let i = state.rendered; i < end; i++) {
     const f = state.items[i];
     if (byDate && (i === 0 || monthKey(f.mtime) !== monthKey(state.items[i - 1].mtime))) {
@@ -922,14 +931,31 @@ function showItem() {
   };
 
   if (f.type === 'image') {
+    state.viewerOriginal = false;
+    // 一覧の小さい画像 (たいてい読み込み済み) をすぐ出して、画面に合った大きさの写真が届いたら差し替える
+    const low = new Image();
+    low.alt = '';
+    low.className = 'v-low';
+    low.onload = () => { if (state.viewerIndex === i && !els.vStage.querySelector('img')) { els.vStage.innerHTML = ''; els.vStage.append(low); } };
+    low.src = thumbUrl(f);
     const img = new Image();
     img.alt = f.name;
-    img.onload = () => { if (state.viewerIndex === i) { els.vStage.innerHTML = ''; els.vStage.append(img); } };
-    img.onerror = () => { if (state.viewerIndex === i) unsupported('この形式の写真はブラウザで表示できません。ダウンロードしてご覧ください。'); };
-    img.src = f.viewable ? fileUrl(f.name) : previewUrl(f);
-    // 前後の写真を先読み
+    img.onload = () => {
+      if (state.viewerIndex !== i) return;
+      els.vStage.innerHTML = '';
+      els.vStage.append(img);
+      if (isZoomed()) loadOriginal();
+    };
+    img.onerror = () => {
+      if (state.viewerIndex !== i) return;
+      // 縮小版が作れないときは元のファイルで試す
+      if (f.viewable && !img.dataset.retried) { img.dataset.retried = '1'; img.src = fileUrl(f.name); return; }
+      unsupported('この形式の写真はブラウザで表示できません。ダウンロードしてご覧ください。');
+    };
+    img.src = viewUrl(f);
+    // 前後の写真を先読み (同じく画面に合った大きさ)
     [state.items[i + 1], state.items[i - 1]].forEach((n) => {
-      if (n && n.type === 'image' && n.viewable) new Image().src = fileUrl(n.name);
+      if (n && n.type === 'image') new Image().src = viewUrl(n);
     });
   } else if (!f.viewable) {
     unsupported('この形式の動画はブラウザで再生できません。ダウンロードしてご覧ください。');
@@ -944,6 +970,27 @@ function showItem() {
     els.vStage.innerHTML = '';
     els.vStage.append(v);
   }
+}
+
+const isZoomed = () => !!(window.visualViewport && window.visualViewport.scale > 1.01);
+
+// 表示中の写真を元の画質に切り替える (拡大したときなど)
+function loadOriginal() {
+  const i = state.viewerIndex;
+  const f = state.items[i];
+  if (!f || f.type !== 'image' || state.viewerOriginal || isGif(f.name)) return;
+  state.viewerOriginal = true;
+  const shown = els.vStage.querySelector('img:not(.v-low)');
+  const full = new Image();
+  full.onload = () => { if (state.viewerIndex === i && shown && shown.isConnected) shown.src = full.src; };
+  full.onerror = () => { if (state.viewerIndex === i) state.viewerOriginal = false; };
+  full.src = originalUrl(f);
+}
+// 指で拡大したら元の画質にする
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', () => {
+    if (!els.viewer.hidden && isZoomed()) loadOriginal();
+  });
 }
 
 function step(delta) {
@@ -982,6 +1029,9 @@ els.vMore.onclick = () => {
       openGallery({ album: state.album.id, path: state.path, startAt }, { reuseHistory: true });
     },
   }];
+  if (f.type === 'image' && !state.viewerOriginal && !isGif(f.name)) {
+    items.push({ label: '元の画質で表示', icon: 'image', onClick: () => { loadOriginal(); toast('元の画質の写真を読み込んでいます'); } });
+  }
   if (f.type === 'image') items.push({ label: '印刷', icon: 'print', onClick: () => printFiles([f.name]) });
   if (state.album.allowEdit) items.push({ label: '削除', icon: 'trash', danger: true, onClick: deleteCurrent });
   showMenu(els.vMore, items);
