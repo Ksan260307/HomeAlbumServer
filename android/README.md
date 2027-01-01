@@ -35,4 +35,4 @@ python android/build_apk.py
 python run.py --share ..\HomeAlbumServer\android\out\home-album-1.0.apk
 ```
 
-署名の鍵は `E:\AndroidKeys\home-album` にあります。**なくすと、入れてあるアプリを新しい版にできません。人に渡さないでください。**
+署名の鍵は `E:\git\AndroidKeys\home-album` にあります。**なくすと、入れてあるアプリを新しい版にできません。人に渡さないでください。**
