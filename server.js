@@ -13,6 +13,7 @@ const { writeZip } = require('./lib/zip');
 const { moveToTrash } = require('./lib/trash');
 const { isPrivate, isAllowedHost, lanAddresses } = require('./lib/network');
 const { createAdminRouter } = require('./lib/admin');
+const { hello } = require('./lib/hello');
 const QRCode = require('qrcode');
 
 config.load();
@@ -68,6 +69,14 @@ async function statFile(abs) {
   const st = await fsp.stat(abs).catch(() => null);
   return st && st.isFile() ? st : null;
 }
+
+// スマホアプリが、つなぐ前に本物のホームアルバムかを確かめる
+app.get('/api/hello', (req, res) => {
+  const ask = String(req.query.ask || '');
+  if (!/^[0-9a-f]{32}$/.test(ask)) return res.status(400).json({ error: '不正な要求です' });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(hello(ask, listeningPort));
+});
 
 app.get('/api/albums', (req, res) => {
   res.json(config.get().albums.map(publicAlbum));

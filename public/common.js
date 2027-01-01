@@ -54,6 +54,7 @@ async function api(url, { method = 'GET', json, body, headers = {} } = {}) {
   try {
     res = await fetch(url, opts);
   } catch {
+    if (nativeApp) nativeApp.lost(); // アプリでは、PC のアドレスが変わっていないか確かめてつなぎ直す
     throw new Error('サーバーにつながりません。サーバーのPCでアプリが起動しているか確認してください');
   }
   const isJson = (res.headers.get('content-type') || '').includes('json');

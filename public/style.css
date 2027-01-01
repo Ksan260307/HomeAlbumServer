@@ -205,6 +205,10 @@ body.selecting .tile .check { display: flex; }
   .selbar .selcount { width: 100%; text-align: center; }
 }
 
+.share-bar { z-index: 29; }
+.share-bar .selcount { white-space: normal; }
+body.selecting .share-bar { display: none; }
+
 /* ---- ビューアー ---- */
 .viewer {
   position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 50;

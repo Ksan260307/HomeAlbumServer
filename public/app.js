@@ -161,6 +161,7 @@ function setHeader({ title, back, actions = '' }) {
   els.back.onclick = () => { location.hash = back; };
   els.actions.innerHTML = actions;
   document.title = title ? `${title} - ホームアルバム` : 'ホームアルバム';
+  updateShareBar();
 }
 
 function showLoading() {
@@ -178,8 +179,10 @@ async function renderHome({ restore = null } = {}) {
   state.album = null;
   setHeader({
     title: null,
-    actions: `<a class="btn has-optional" href="/admin" title="管理画面">${icon('settings')}<span class="label-optional">管理</span></a>`,
+    actions: `<a class="btn has-optional" href="/admin" title="管理画面">${icon('settings')}<span class="label-optional">管理</span></a>
+      ${nativeApp ? `<button class="btn icon" id="appBtn" title="アプリのメニュー" aria-label="アプリのメニュー">${icon('more')}</button>` : ''}`,
   });
+  if (nativeApp) $('appBtn').onclick = () => showAppMenu($('appBtn'));
   showLoading();
   let albums;
   try {
@@ -628,7 +631,7 @@ function updateSelbar() {
   const n = state.selected.size;
   const edit = state.album && state.album.allowEdit;
   els.selcount.textContent = n ? `${n}件を選択中` : '写真や動画をタップして選択';
-  els.selDownload.innerHTML = `${icon('download')}${n > 1 ? 'まとめてダウンロード' : 'ダウンロード'}`;
+  els.selDownload.innerHTML = `${icon('download')}${nativeApp ? 'スマホに保存' : n > 1 ? 'まとめてダウンロード' : 'ダウンロード'}`;
   els.selDownload.disabled = n === 0;
   const allSelected = state.items.length > 0 && state.items.every((f) => state.selected.has(f.name));
   els.selAll.textContent = allSelected ? '選択を解除' : 'すべて選択';
@@ -701,6 +704,15 @@ const isHeif = (name) => /\.(heic|heif)$/i.test(name);
 
 function downloadFiles(names) {
   if (!names.length) return;
+  if (nativeApp) {
+    saveToPhone(names.map((n) => ({
+      url: fileUrl(n, true) + (isHeif(n) ? '&format=jpg' : ''),
+      name: isHeif(n) ? n.replace(/\.[^.]+$/, '.jpg') : n,
+      mtime: state.data.files.find((f) => f.name === n)?.mtime || 0,
+    })));
+    exitSelection();
+    return;
+  }
   // HEIC は iPhone 以外では開けないことが多いので、いつも JPEG に変換して保存する
   const toJpeg = names.some(isHeif);
   if (names.length === 1) {
@@ -821,6 +833,7 @@ async function uploadFiles(fileList) {
     return;
   }
   uploading = true;
+  if (nativeApp) nativeApp.busy(true); // 画面を消しても、送り終わるまで続ける
   const album = state.album.id;
   const path = state.path;
   const total = list.reduce((sum, f) => sum + f.size, 0) || 1;
@@ -857,6 +870,7 @@ async function uploadFiles(fileList) {
     sent += file.size;
   }
   uploading = false;
+  if (nativeApp) nativeApp.busy(false);
   if (fatalError) {
     toast(fatalError, { error: true, duration: 6000 });
   } else if (!result.skipped.length && !result.failed.length) {
@@ -878,6 +892,7 @@ async function uploadFiles(fileList) {
 els.upload.onchange = () => {
   uploadFiles(els.upload.files);
   els.upload.value = '';
+  updateShareBar();
 };
 // Android では拡張子 (.heic など) を指定すると、Google フォトを選べる写真選択画面ではなく
 // ファイル選択画面が開く機種があるため、種類だけを指定する (HEIC も image/* に含まれる)
@@ -1004,7 +1019,7 @@ function step(delta) {
 els.vClose.innerHTML = icon('close');
 els.vEdit.innerHTML = `${icon('wand')}<span class="label-optional">編集</span>`;
 els.vMore.innerHTML = icon('more');
-els.vDownload.innerHTML = `${icon('download')}<span class="label-optional">ダウンロード</span>`;
+els.vDownload.innerHTML = `${icon('download')}<span class="label-optional">${nativeApp ? 'スマホに保存' : 'ダウンロード'}</span>`;
 els.vPrev.innerHTML = icon('chevL');
 els.vNext.innerHTML = icon('chevR');
 els.vClose.onclick = () => closeViewer();

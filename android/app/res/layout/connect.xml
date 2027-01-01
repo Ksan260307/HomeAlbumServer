@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PC につなぐまでの画面 -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/connect" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/bg" android:fillViewport="true">
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:padding="28dp">
+    <ImageView android:layout_width="88dp" android:layout_height="88dp" android:src="@drawable/logo" android:importantForAccessibility="no" />
+    <TextView android:id="@+id/name" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="18dp" android:text="@string/app_name" android:textColor="@color/text" android:textSize="24sp" android:textStyle="bold" />
+    <TextView android:id="@+id/words" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp" android:gravity="center" android:lineSpacingMultiplier="1.25" android:textColor="@color/text" android:textSize="16sp" android:accessibilityLiveRegion="polite" />
+    <ProgressBar android:id="@+id/spin" android:layout_width="44dp" android:layout_height="44dp" android:layout_marginTop="24dp" android:visibility="gone" />
+    <Button android:id="@+id/first" style="@android:style/Widget.Material.Button.Borderless" android:layout_width="match_parent" android:layout_height="52dp" android:layout_marginTop="28dp" android:background="@drawable/main_button" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="17sp" android:textStyle="bold" />
+    <Button android:id="@+id/second" style="@android:style/Widget.Material.Button.Borderless" android:layout_width="match_parent" android:layout_height="52dp" android:layout_marginTop="12dp" android:background="@drawable/sub_button" android:textAllCaps="false" android:textColor="@color/text" android:textSize="16sp" />
+    <Button android:id="@+id/third" style="@android:style/Widget.Material.Button.Borderless" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="4dp" android:text="アドレスを入れてつなぐ" android:textAllCaps="false" android:textColor="@color/accent" android:textSize="15sp" />
+  </LinearLayout>
+</ScrollView>

@@ -59,7 +59,7 @@
       if (/[?&]legacy=1/.test(location.search)) modern = false; // 動作確認用
       window.__legacyJs = !modern;
       var dir = modern ? '' : 'legacy/';
-      var list = ["common.js", "print.js"];
+      var list = ["native.js", "common.js", "print.js"];
       for (var i = 0; i < list.length; i++) document.write('<script src="' + dir + list[i] + '"><\/script>');
     })();
   </script>

@@ -306,6 +306,7 @@ function closeGallery(fromHistory) {
   gal.el.classList.remove('idle', 'settings-open');
   document.body.style.overflow = '';
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (nativeApp) nativeApp.keepOn(false);
   if (gal.wakeLock) { gal.wakeLock.release().catch(() => {}); gal.wakeLock = null; }
   bgmFade(0, 800, () => gal.bgm.audio?.pause());
   if (gal.autostarted) {
@@ -324,6 +325,7 @@ function resetLayer(layer) {
 }
 
 async function keepScreenOn() {
+  if (nativeApp) { nativeApp.keepOn(gal.open); return; }
   if (!('wakeLock' in navigator) || !gal.open) return;
   try { gal.wakeLock = await navigator.wakeLock.request('screen'); } catch { /* 対応していないブラウザ */ }
 }
@@ -1036,7 +1038,7 @@ function openMenu(anchor) {
   const it = currentItem();
   if (!it) return;
   showMenu(anchor, [
-    { label: 'この写真をダウンロード', icon: 'download', onClick: () => downloadItem(it) },
+    { label: nativeApp ? 'この写真をスマホに保存' : 'この写真をダウンロード', icon: 'download', onClick: () => downloadItem(it) },
     { label: 'アルバムで開く', icon: 'folder', onClick: () => { closeGallery(true); openInAlbum(it.album, it.path); } },
     ...(it.type === 'image' ? [{ label: 'この写真を印刷', icon: 'print', onClick: () => printItem(it) }] : []),
     { label: 'スマホで開く（QRコード）', icon: 'expand', onClick: () => showPhotoQr(it) },
@@ -1046,9 +1048,12 @@ function openMenu(anchor) {
 
 function downloadItem(it) {
   const heif = isHeifName(it.path);
+  const url = `/api/file?${itemQs(it)}&dl=1${heif ? '&format=jpg' : ''}`;
+  const name = heif ? itemName(it).replace(/\.[^.]+$/, '.jpg') : itemName(it);
+  if (nativeApp) { saveToPhone([{ url, name, mtime: it.mtime }]); return; }
   const a = document.createElement('a');
-  a.href = `/api/file?${itemQs(it)}&dl=1${heif ? '&format=jpg' : ''}`;
-  a.download = heif ? itemName(it).replace(/\.[^.]+$/, '.jpg') : itemName(it);
+  a.href = url;
+  a.download = name;
   document.body.append(a);
   a.click();
   a.remove();

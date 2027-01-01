@@ -568,7 +568,7 @@ ed.save.onclick = async () => {
   const choices = [];
   if (item.allowUpload) choices.push({ value: 'copy', label: '別の写真として保存', description: '元の写真はそのまま残ります', primary: true });
   if (canOverwrite) choices.push({ value: 'overwrite', label: '元の写真を上書き', description: '元の写真はサーバーのPCのごみ箱に移ります' });
-  choices.push({ value: 'download', label: 'この端末にダウンロード', description: 'アルバムには保存しません', primary: !choices.length });
+  choices.push({ value: 'download', label: nativeApp ? 'このスマホに保存' : 'この端末にダウンロード', description: 'アルバムには保存しません', primary: !choices.length });
   const mode = await showChoices({ title: '編集した写真を保存', choices });
   if (!mode) return;
 
@@ -579,9 +579,11 @@ ed.save.onclick = async () => {
     if (!blob) throw new Error('画像を作れませんでした');
     if (mode === 'download') {
       const ext = blob.type === 'image/png' ? '.png' : blob.type === 'image/webp' ? '.webp' : '.jpg';
+      const name = item.name.replace(/\.[^.]+$/, '') + '_編集' + ext;
+      if (nativeApp) { await saveBlobToPhone(blob, name); return; }
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = item.name.replace(/\.[^.]+$/, '') + '_編集' + ext;
+      a.download = name;
       document.body.append(a);
       a.click();
       a.remove();
